@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Salient Features of Water Supply Schemes</title>
+<style>
+  :root { --ink:#1d2733; --muted:#6b7785; --line:#c9d2dc; --accent:#0d5c8a; --bg:#eef2f6; --warn:#8a5a00; --ok:#1d6b3a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:"Segoe UI", system-ui, Arial, sans-serif; background:var(--bg); color:var(--ink); }
+
+  /* ---------- toolbar (screen only) ---------- */
+  .toolbar { position:sticky; top:0; z-index:5; background:#fff; border-bottom:1px solid var(--line);
+             padding:10px 16px; display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; }
+  .brand { font-weight:700; color:var(--accent); margin-right:4px; }
+  .toolbar input, .toolbar select { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  #search { width:170px; }
+  #picker { max-width:320px; }
+  .toolbar button { font:inherit; padding:6px 12px; border:1px solid var(--accent); background:#fff; color:var(--accent);
+                    border-radius:6px; cursor:pointer; }
+  .toolbar button:hover:not(:disabled) { background:#e8f2f8; }
+  .toolbar button:disabled { opacity:.45; cursor:default; }
+  .toolbar button.primary { background:var(--accent); color:#fff; }
+  .toolbar button.primary:hover:not(:disabled) { background:#0a4a70; }
+  .pager, .actions { display:flex; gap:8px; align-items:center; }
+  #counter { min-width:70px; text-align:center; font-variant-numeric:tabular-nums; color:var(--muted); }
+  .status { width:100%; font-size:13px; color:var(--muted); }
+  .status.ok { color:var(--ok); }
+  .status.warn { color:var(--warn); }
+
+  /* ---------- the format (one per page) ---------- */
+  .deck { padding:20px 0; }
+  .sheet { display:none; background:#fff; width:min(210mm, calc(100% - 24px)); margin:0 auto 20px;
+           padding:14mm 16mm; box-shadow:0 2px 10px rgba(0,0,0,.12); }
+  .sheet.active { display:block; }
+  .gov { text-align:center; font-size:12px; color:var(--muted); }
+  h1 { font-size:16px; text-align:center; margin:6px 0 4px; letter-spacing:.3px; }
+  h2 { font-size:13px; background:var(--accent); color:#fff; padding:5px 8px; margin:14px 0 0; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th, td { border:1px solid var(--line); padding:6px 8px; text-align:left; vertical-align:top; }
+  th { background:#f5f8fb; font-weight:600; }
+  td.k { width:38%; background:#f5f8fb; font-weight:600; }
+  .nr { color:#9aa5b1; font-style:italic; }
+  .pgno { margin-top:12px; text-align:right; font-size:11px; color:var(--muted); }
+
+  /* ---------- print ---------- */
+  @page { size:A4; margin:12mm; }
+  @media print {
+    body { background:#fff; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    .no-print { display:none !important; }
+    .deck { padding:0; }
+    .sheet { display:none; box-shadow:none; margin:0; padding:0; width:auto; font-size:9pt;
+             page-break-inside:avoid; break-inside:avoid; }
+    .sheet.active { display:block; }
+    .gov { font-size:8pt; }
+    h1 { font-size:12pt; margin:3px 0; }
+    h2 { font-size:9pt; padding:3px 6px; margin:7px 0 0; }
+    table { font-size:8pt; }
+    th, td { padding:3px 5px; }
+    .pgno { margin-top:5px; font-size:8pt; }
+    body.print-all .sheet { display:block; page-break-after:always; break-after:page; }
+    body.print-all .sheet:last-child { page-break-after:auto; break-after:auto; }
+    h2, th, td.k { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    tr, h2 { page-break-inside:avoid; break-inside:avoid; }
+  }
+</style>
+</head>
+<body>
+
+<div class="toolbar no-print">
+  <div class="brand">Salient Features</div>
+  <input id="search" type="search" placeholder="Search scheme…" aria-label="Search scheme">
+  <select id="picker" aria-label="Choose scheme"></select>
+  <div class="pager">
+    <button id="prev" title="Previous (←)">‹ Prev</button>
+    <span id="counter"></span>
+    <button id="next" title="Next (→)">Next ›</button>
+  </div>
+  <div class="actions">
+    <button id="printOne" class="primary" title="Print this scheme (choose 'Save as PDF' in the print dialog to save)">Print / Save this scheme</button>
+    <button id="printAll" title="Print every scheme, one per page">Print all schemes</button>
+    <button id="refresh" title="Re-fetch data from the Google Sheet">Refresh data</button>
+  </div>
+  <div id="status" class="status" role="status"></div>
+</div>
+
+<main id="deck" class="deck"></main>
+
+<script>
+/* ==========================================================
+   CONFIG
+   ========================================================== */
+const SHEET_ID   = '1lzY6iB0Tb-agPl7Jsa1TUPu2fQQ7z0guooFXjSIFsWI';
+const DATA_GID   = '0';                       // gid of the DATASHEET tab (LINK 1)
+const GVIZ_URL   = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&headers=1&gid=${DATA_GID}`;
+const REFRESH_MS = 5 * 60 * 1000;             // auto-refresh every 5 minutes
+const POP_FACTOR = 4.7;                       // population = functional FHTCs x 4.7 (sheet formula)
+
+// Snapshot of DATASHEET taken from 24x7_PENDING_DATA.xlsx. Used if the live fetch fails.
+const FALLBACK = [{"id": 30196323.0, "name": "JUGIPATHAR PWSS", "subdiv": "Tinsukia", "block": "MAKUM/DIMORUGURI", "villages": "Jugipathar Gaon", "population": 1038.7, "fhtc": 221.0, "year": 2023.0, "schemeType": "SVS", "handover": "18-11-2023", "officer": "SUMU GOGOI", "jalMitra": "PUTUL KURMI", "source": "DTW", "treatment": "Aeration/RSF", "submersible": "3 phase 3 HP pump", "centrifugal": "5 HP pump 3 phase", "bfm": "Yes", "ugr": "30KL", "esr": "40KL", "lds": 8250.0, "chlorine": null, "params": null, "unsafe": null}, {"id": 30222130.0, "name": "LIMBUGURI T.E.151-148 NLR.GT. PWSS", "subdiv": "Tinsukia", "block": "MAKUM/GOTTONG", "villages": "Limbuguri T.e.151-148 Nlr.gt.", "population": 841.3, "fhtc": 179.0, "year": 2023.0, "schemeType": "SVS", "handover": "11-01-2023", "officer": "ANINDITA BHUYAN", "jalMitra": "Birsha Bag", "source": "DTW", "treatment": "Aeration/RSF", "submersible": "3 phase 3 HP pump", "centrifugal": "5 HP pump 3 phase", "bfm": "Yes", "ugr": "30 KL", "esr": "50 KL", "lds": 7650.0, "chlorine": null, "params": null, "unsafe": null}, {"id": 30042182.0, "name": "Purna Line PWSS", "subdiv": "Tinsukia", "block": "ITAKHULI/ITAKHULI CHARIALI", "villages": "Kehang Te. 5-18 No.darkhast", "population": 1137.4, "fhtc": 242.0, "year": 2023.0, "schemeType": "SVS", "handover": "04-05-2023", "officer": "RAJDEEP SHARMA", "jalMitra": "RATAN KISHAN", "source": "DTW", "treatment": "Aeration/RSF", "submersible": "3 phase 3 HP pump", "centrifugal": "5 HP pump 3 phase", "bfm": "Yes", "ugr": "30 KL", "esr": "50 KL", "lds": 6930.0, "chlorine": null, "params": null, "unsafe": null}, {"id": 30218239.0, "name": "Makum junction gaon PWSS", "subdiv": "Tinsukia", "block": "HAPJAN/HAPJAN", "villages": "Makum Junction Gaon", "population": 1184.4, "fhtc": 252.0, "year": 2023.0, "schemeType": "SVS", "handover": "21-08-2023", "officer": "RISHA GOGOI", "jalMitra": "Rambha Devi", "source": "DTW", "treatment": "Aeration/RSF", "submersible": "3 phase 3 HP pump", "centrifugal": "5 HP pump 3 phase", "bfm": "Yes", "ugr": "20 KL", "esr": "30 KL", "lds": 5125.0, "chlorine": null, "params": null, "unsafe": null}, {"id": 30010150.0, "name": "KUNDIL SHANTI NAGAR PWSS", "subdiv": "Tinsukia", "block": "SADIYA/KUNDIL", "villages": "1 No.kundil, 2 No. Kundil, Dail Gaon, Shanti Nagar Nepali", "population": 963.5, "fhtc": 205.0, "year": 2023.0, "schemeType": "SVS", "handover": "20-03-2023", "officer": "PRASANT  CHETRY", "jalMitra": "RAJU PRADHAN", "source": "DTW", "treatment": "Aeration/RSF", "submersible": "3 phase 3 HP pump", "centrifugal": "3 HP pump single phase", "bfm": "Yes", "ugr": "40kl", "esr": "20kl", "lds": 10895.0, "chlorine": null, "params": null, "unsafe": null}, {"id": 8176937.0, "name": "MANMOW GAON PWSS", "subdiv": "Digboi", "block": "MARGHERITA/KETETONG", "villages": "MANMAW GAON, BAGHMORA GAON, MANMAWMUKH", "population": 470, "fhtc": 100.0, "year": 2023.0, "schemeType": "SVS", "handover": "03-05-2023", "officer": "PRANTOR BARUAH", "jalMitra": "Chaicheng Khen", "source": "DTW", "treatment": "Aeration/RSF", "submersible": "3 phase 3 HP pump", "centrifugal": "5 HP pump 3 phase", "bfm": "Yes", "ugr": "40KL", "esr": "40KL", "lds": 5900.0, "chlorine": null, "params": null, "unsafe": null}, {"id": 30191700.0, "name": "ENTHEM GAON PWSS", "subdiv": "Digboi", "block": "MARGHERITA/ENTHEM", "villages": "Enthem Gaon", "population": 305.5, "fhtc": 65.0, "year": 2026.0, "schemeType": "SVS", "handover": "01-05-2026", "officer": "JURI SONOWAL", "jalMitra": null, "source": "DTW", "treatment": "Aeration/RSF", "submersible": "5 HP pump 3 phase", "centrifugal": "3 phase 5 HP pump", "bfm": "Yes", "ugr": "30kl", "esr": "40kl", "lds": 6336.0, "chlorine": null, "params": null, "unsafe": null}, {"id": 6536386.0, "name": "RAIDANG BENGALI PWSS", "subdiv": "Digboi", "block": "DIGBOI/PANIKHOWA", "villages": "RAIDANG BONGALI GAON", "population": 357.2, "fhtc": 76.0, "year": 2023.0, "schemeType": "SVS", "handover": "30-10-2023", "officer": "PUJA MORAN", "jalMitra": "MONJIBON MURAH", "source": "DTW", "treatment": "Aeration/RSF", "submersible": "3 phase 3 HP pump", "centrifugal": "5 HP pump 3 phase", "bfm": "Yes", "ugr": "40KL", "esr": "40KL", "lds": 2600.0, "chlorine": null, "params": null, "unsafe": null}, {"id": 30185026.0, "name": "BORDUBI TE 217/215/244/242  N PWSS", "subdiv": "Digboi", "block": "DOOMDOOMA/BORDUBI", "villages": "BORDUBI T.E. 217-215-244-242 N", "population": 404.2, "fhtc": 86.0, "year": 2024.0, "schemeType": "SVS", "handover": "26-02-2024", "officer": "PUBALI CHUTIA", "jalMitra": "Bishesh Patro", "source": "DTW", "treatment": "Aeration/RSF", "submersible": "3 phase 3 HP pump", "centrifugal": "5 HP pump 3 phase", "bfm": "Yes", "ugr": "15KL", "esr": "15KL", "lds": 5570.0, "chlorine": null, "params": null, "unsafe": null}, {"id": 30032938.0, "name": "AHUKHAT PWSS", "subdiv": "Tinsukia", "block": "ITAKHULI/BORGURI", "villages": "Ahukhat Gaon", "population": 1259.6, "fhtc": 268.0, "year": 2023.0, "schemeType": "SVS", "handover": "12-01-2023", "officer": "ATLANTA KAKOTI", "jalMitra": "RADHA MODI BHUMIJ", "source": "DTW", "treatment": "Aeration/RSF", "submersible": "3 phase 3 HP pump", "centrifugal": "5 HP pump 3 phase", "bfm": "Yes", "ugr": "30 KL", "esr": "40 KL", "lds": 11013.0, "chlorine": null, "params": null, "unsafe": null}, {"id": 30217132.0, "name": "ENTHEM NAGA PATHAR PWSS", "subdiv": "Digboi", "block": "MARGHERITA/ENTHEM", "villages": "Enthem Naga Pathar", "population": 465.3, "fhtc": 99.0, "year": null, "schemeType": "SVS", "handover": null, "officer": "JURI SONOWAL", "jalMitra": null, "source": "DTW", "treatment": "Aeration/RSF", "submersible": "3 phase 3 HP pump", "centrifugal": "5 HP pump 3 phase", "bfm": "Yes", "ugr": "40 KL", "esr": "40 KL", "lds": 7380.0, "chlorine": null, "params": null, "unsafe": null}, {"id": 30196317.0, "name": "JONGLO KURUKA PWSS", "subdiv": "Digboi", "block": "MARGHERITA/BHITOR PAWOI", "villages": "Jonglo Kuruka", "population": 371.3, "fhtc": 79.0, "year": null, "schemeType": "SVS", "handover": null, "officer": "JURI SONOWAL", "jalMitra": null, "source": "DTW", "treatment": "Aeration/RSF", "submersible": "3 phase 3 HP pump", "centrifugal": "5 HP pump 3 phase", "bfm": "Yes", "ugr": "30 KL", "esr": "40 KL", "lds": 4940.0, "chlorine": null, "params": null, "unsafe": null}, {"id": 30199504.0, "name": "PURONA SADIYA PWSS", "subdiv": "Tinsukia", "block": "SADIYA/SADIYA", "villages": "Purana Sadiya", "population": 564, "fhtc": 120.0, "year": 2024.0, "schemeType": "SVS", "handover": "21-01-2024", "officer": "PRASANT  CHETRY", "jalMitra": "BINITA CHETRY", "source": "DTW", "treatment": "Aeration/RSF", "submersible": "3 phase 3 HP pump", "centrifugal": "3 HP pump single phase", "bfm": "Yes", "ugr": "20 KL", "esr": "30 KL", "lds": 5800.0, "chlorine": null, "params": null, "unsafe": null}, {"id": 30191848.0, "name": "KAPAHBARI PWSS", "subdiv": "Tinsukia", "block": "SADIYA/SAIKHOWA", "villages": "Tenga Gaon", "population": 235, "fhtc": 50.0, "year": null, "schemeType": "SVS", "handover": null, "officer": "NITIN DIHINGIA", "jalMitra": null, "source": "DTW", "treatment": "Aeration/RSF", "submersible": "Single phase 1 HP pump", "centrifugal": "2 HP pump single phase", "bfm": "Yes", "ugr": "10 KL", "esr": "10 KL", "lds": 3000.0, "chlorine": null, "params": null, "unsafe": null}];
+
+/* ==========================================================
+   COLUMN MAP  (DATASHEET header -> internal field)
+   Headers are matched case/space-insensitively; unmatched
+   headers fall back to column position (ORDER).
+   ========================================================== */
+const norm = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').replace(/\s*\/\s*/g, '/').trim();
+const RAW_MAP = {
+  'id': 'id',
+  'Scheme name': 'name',
+  'Sub-Division': 'subdiv',
+  'Block/ Gram Panchayat': 'block',
+  'Village(s) covered': 'villages',
+  'Total population served (approx)': 'population',
+  'Functional FHTCs': 'fhtc',
+  'Year commissioned': 'year',
+  'Scheme type (single-village / multi-village)': 'schemeType',
+  'Scheme Handover Date': 'handover',
+  'Section Officer': 'officer',
+  'Name of Jal Mitra': 'jalMitra',
+  'Source type (DTW / surface / other)': 'source',
+  'Treatment units': 'treatment',
+  'Pump details (Submersible)': 'submersible',
+  'Pump details (Centrifugal)': 'centrifugal',
+  'BFM installed and working': 'bfm',
+  'UGR capacity (kL)': 'ugr',
+  'ESR capacity (kL)': 'esr',
+  'Total LDS Length (mts)': 'lds',
+  'Residual chlorine range at distant taps (mg/L)': 'chlorine',
+  'Parameters tested and result (within limits / exceptions)': 'params',
+  'Unsafe result recorded, if any, and action taken': 'unsafe'
+};
+const KEY_MAP = Object.fromEntries(Object.entries(RAW_MAP).map(([k, v]) => [norm(k), v]));
+const ORDER = ['id','name','subdiv','block','villages','population','fhtc','year','schemeType','handover',
+               'officer','jalMitra','source','treatment','submersible','centrifugal','bfm','ugr','esr','lds',
+               'chlorine','params','unsafe'];
+
+/* ==========================================================
+   STATE
+   ========================================================== */
+let schemes = FALLBACK.map(normalizeRecord);
+let current = 0;           // index into `schemes`
+let filterText = '';
+let dataSource = 'snapshot';
+
+/* ==========================================================
+   DATA: fetch + parse Google Visualization JSON
+   ========================================================== */
+function parseGviz(text) {
+  const s = text.indexOf('{'), e = text.lastIndexOf('}');
+  if (s < 0 || e < 0) throw new Error('unexpected response');
+  const json = JSON.parse(text.slice(s, e + 1));
+  const table = json.table;
+  if (!table || !table.rows) throw new Error('no table in response');
+
+  const labels = table.cols.map(c => c.label || '');
+  const keys = labels.map((lab, j) => KEY_MAP[norm(lab)] || ORDER[j] || `col${j}`);
+
+  const out = [];
+  for (const row of table.rows) {
+    const rec = {};
+    keys.forEach((k, j) => {
+      const c = row.c[j];
+      let v = c ? (c.v !== undefined ? c.v : c.f) : null;
+      if (typeof v === 'string' && /^Date\(/.test(v)) {
+        const m = v.match(/Date\((\d+),(\d+),(\d+)/);
+        v = m ? `${pad(m[3])}-${pad(+m[2] + 1)}-${m[1]}` : v;   // gviz months are 0-based
+      }
+      rec[k] = v;
+    });
+    if (rec.name && String(rec.name).trim() !== '') out.push(normalizeRecord(rec));
+  }
+  return out;
+}
+
+function normalizeRecord(r) {
+  const clean = v => (v === null || v === undefined || String(v).trim() === '') ? null : (typeof v === 'string' ? v.trim() : v);
+  const o = {};
+  for (const k of ORDER) o[k] = clean(r[k]);
+  o.name = o.name ? String(o.name) : null;
+  o.id   = o.id != null ? String(Math.round(Number(o.id))) : null;
+  o.fhtc = o.fhtc != null && !isNaN(Number(o.fhtc)) ? Math.round(Number(o.fhtc)) : null;
+  o.population = o.population != null && !isNaN(Number(o.population))
+                 ? Math.round(Number(o.population))
+                 : (o.fhtc != null ? Math.round(o.fhtc * POP_FACTOR) : null);
+  o.year = o.year != null ? String(Math.round(Number(o.year))) : null;
+  if (o.lds != null && !isNaN(Number(o.lds))) o.lds = Math.round(Number(o.lds)).toLocaleString('en-IN');
+  return o;
+}
+
+function pad(n) { return String(n).padStart(2, '0'); }
+
+async function loadLive() {
+  setStatus('Fetching latest data from the Google Sheet…', '');
+  const btn = document.getElementById('refresh');
+  btn.disabled = true;
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 15000);
+    const res = await fetch(GVIZ_URL, { signal: ctl.signal, cache: 'no-store' });
+    clearTimeout(timer);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = parseGviz(await res.text());
+    if (!data.length) throw new Error('no scheme rows found');
+    applyData(data, 'live');
+    setStatus(`Live data from Google Sheet · ${data.length} schemes · updated ${new Date().toLocaleTimeString()}`, 'ok');
+  } catch (err) {
+    const why = err.name === 'AbortError' ? 'request timed out' : err.message;
+    if (dataSource !== 'live') applyData(FALLBACK.map(normalizeRecord), 'snapshot');
+    setStatus(`Could not reach the Google Sheet (${why}). Showing the built-in snapshot. ` +
+              `Check the sheet is shared as "Anyone with the link can view".`, 'warn');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function applyData(data, source) {
+  const keepKey = schemes[current] ? (schemes[current].id || '') + '|' + (schemes[current].name || '') : null;
+  schemes = data;
+  dataSource = source;
+  const idx = keepKey ? schemes.findIndex(s => ((s.id || '') + '|' + (s.name || '')) === keepKey) : -1;
+  current = idx >= 0 ? idx : 0;
+  renderDeck();
+  buildPicker();
+  show(current);
+}
+
+function setStatus(msg, cls) {
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  el.className = 'status ' + (cls || '');
+}
+
+/* ==========================================================
+   FORMAT RENDERING (mirrors "SALIENT FEATURE FORMAT" tab)
+   ========================================================== */
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const val = (v, suffix = '') => (v === null || v === undefined || v === '') ? '<span class="nr">Not recorded</span>' : esc(v) + esc(suffix);
+
+function block(title, rows, headers = ['Item', 'Details']) {
+  return `<h2>${esc(title)}</h2>
+  <table>
+    <thead><tr><th>${esc(headers[0])}</th><th>${esc(headers[1])}</th></tr></thead>
+    <tbody>${rows.map(([k, v]) => `<tr><td class="k">${esc(k)}</td><td>${v}</td></tr>`).join('')}</tbody>
+  </table>`;
+}
+
+function sheetHtml(s, i) {
+  const idTxt = s.id ? ` (ID: ${esc(s.id)})` : '';
+  return `<section class="sheet" data-i="${i}">
+    <div class="gov">Government of Assam | PHE Department | Jal Jeevan Mission</div>
+    <h1>SALIENT FEATURES OF WATER SUPPLY SCHEME</h1>
+
+    ${block('Scheme Identity', [
+      ['Scheme name / ID',                          val(s.name) + (s.name ? idTxt : '')],
+      ['District',                                  val('Tinsukia')],
+      ['Sub-Division',                              val(s.subdiv)],
+      ['Block/ Gram Panchayat',                     val(s.block)],
+      ['Village(s) covered',                        val(s.villages)],
+      ['Total population served',                   val(s.population, ' (approx.)')],
+      ['Total households / Functional FHTCs',       val(s.fhtc)],
+      ['Year commissioned',                         val(s.year)],
+      ['Scheme type (single-village / multi-village)', val(s.schemeType)],
+      ['Scheme Handover Date',                      val(s.handover)],
+      ['Section Officer',                           val(s.officer)],
+      ['Name of Jal Mitra',                         val(s.jalMitra)]
+    ])}
+
+    ${block('Source and Treatment', [
+      ['Source type (DTW / surface / other)', val(s.source)],
+      ['Treatment units',                    val(s.treatment)]
+    ])}
+
+    ${block('Pumping and Storage', [
+      ['Pump details (Submersible)',  val(s.submersible)],
+      ['Pump details (Centrifugal)',  val(s.centrifugal)],
+      ['BFM installed and working',   val(s.bfm)],
+      ['UGR capacity (kL)',           val(s.ugr)],
+      ['ESR capacity (kL)',           val(s.esr)],
+      ['Total LDS Length (mts)',      val(s.lds)]
+    ])}
+
+    ${block('Water Quality', [
+      ['Residual chlorine range at distant taps (mg/L)',           val(s.chlorine)],
+      ['Parameters tested and result (within limits / exceptions)', val(s.params)],
+      ['Unsafe result recorded, if any, and action taken',         val(s.unsafe)]
+    ])}
+
+    ${block('Records Available for Inspection', [
+      ['Daily BFM, pump, ESR and chlorine logs',          'Yes'],
+      ['Water quality / laboratory reports',              'Yes'],
+      ['Complaint register',                              'Yes'],
+      ['Tariff and O&amp;M accounts',                     'Yes'],
+      ['Community meeting minutes / local agreement',     'Yes'],
+      ['Network map and valve location sketch',           'Yes']
+    ], ['Record', 'Available (Yes/No)'])}
+
+    <div class="pgno">Scheme ${i + 1} of ${schemes.length}</div>
+  </section>`;
+}
+
+function renderDeck() {
+  document.getElementById('deck').innerHTML =
+    schemes.map((s, i) => sheetHtml(s, i)).join('') ||
+    '<p style="text-align:center;color:#6b7785">No schemes to show.</p>';
+}
+
+/* ==========================================================
+   PAGINATION (one format per page)
+   ========================================================== */
+function visibleIndexes() {
+  const q = filterText.trim().toLowerCase();
+  return schemes.map((s, i) => i).filter(i => !q || (schemes[i].name || '').toLowerCase().includes(q));
+}
+
+function buildPicker() {
+  const vis = visibleIndexes();
+  const picker = document.getElementById('picker');
+  picker.innerHTML = vis.map(i => `<option value="${i}">${esc(schemes[i].name || '(unnamed)')}</option>`).join('');
+  if (vis.length && !vis.includes(current)) current = vis[0];
+  picker.value = current;
+}
+
+function show(i) {
+  if (!schemes.length) return;
+  current = i;
+  document.querySelectorAll('.sheet').forEach(el => el.classList.toggle('active', +el.dataset.i === current));
+  const vis = visibleIndexes();
+  const pos = vis.indexOf(current);
+  document.getElementById('picker').value = current;
+  document.getElementById('counter').textContent = vis.length ? `${pos + 1} / ${vis.length}` : '0 / 0';
+  document.getElementById('prev').disabled = pos <= 0;
+  document.getElementById('next').disabled = pos < 0 || pos >= vis.length - 1;
+  const cur = schemes[current];
+  document.title = (cur && cur.name ? cur.name + ' · ' : '') + 'Salient Features';
+  window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
+}
+
+function step(dir) {
+  const vis = visibleIndexes();
+  const pos = vis.indexOf(current);
+  const next = vis[pos + dir];
+  if (next !== undefined) show(next);
+}
+
+/* ==========================================================
+   PRINT
+   ========================================================== */
+function printOne() {
+  document.body.classList.remove('print-all');
+  window.print();
+}
+
+function printAll() {
+  document.body.classList.add('print-all');
+  const done = () => {
+    document.body.classList.remove('print-all');
+    window.removeEventListener('afterprint', done);
+  };
+  window.addEventListener('afterprint', done);
+  window.print();
+}
+
+/* ==========================================================
+   EVENTS
+   ========================================================== */
+document.getElementById('prev').addEventListener('click', () => step(-1));
+document.getElementById('next').addEventListener('click', () => step(1));
+document.getElementById('picker').addEventListener('change', e => show(+e.target.value));
+document.getElementById('search').addEventListener('input', e => {
+  filterText = e.target.value;
+  buildPicker();
+  show(current);
+});
+document.getElementById('printOne').addEventListener('click', printOne);
+document.getElementById('printAll').addEventListener('click', printAll);
+document.getElementById('refresh').addEventListener('click', loadLive);
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.key === 'ArrowLeft') step(-1);
+  if (e.key === 'ArrowRight') step(1);
+});
+
+/* ==========================================================
+   BOOT: show snapshot immediately, then go live
+   ========================================================== */
+renderDeck();
+buildPicker();
+show(current);
+setStatus('Showing built-in snapshot while connecting to the Google Sheet…', '');
+loadLive();
+setInterval(loadLive, REFRESH_MS);
+</script>
+</body>
+</html>
