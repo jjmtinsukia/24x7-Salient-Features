@@ -41,7 +41,6 @@
   th { background:#f5f8fb; font-weight:600; }
   td.k { width:38%; background:#f5f8fb; font-weight:600; }
   .nr { color:#9aa5b1; font-style:italic; }
-  .pgno { margin-top:12px; text-align:right; font-size:11px; color:var(--muted); }
 
   /* ---------- print ---------- */
   @page { size:A4; margin:12mm; }
@@ -49,19 +48,19 @@
     body { background:#fff; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
     .no-print { display:none !important; }
     .deck { padding:0; }
-    .sheet { display:none; box-shadow:none; margin:0; padding:0; width:auto; font-size:9pt;
-             page-break-inside:avoid; break-inside:avoid; }
+    .sheet { display:none; box-shadow:none; margin:0; padding:0; width:auto; }
     .sheet.active { display:block; }
-    .gov { font-size:8pt; }
-    h1 { font-size:12pt; margin:3px 0; }
-    h2 { font-size:9pt; padding:3px 6px; margin:7px 0 0; }
-    table { font-size:8pt; }
-    th, td { padding:3px 5px; }
-    .pgno { margin-top:5px; font-size:8pt; }
     body.print-all .sheet { display:block; page-break-after:always; break-after:page; }
     body.print-all .sheet:last-child { page-break-after:auto; break-after:auto; }
+    .gov { font-size:9px; }
+    h1 { font-size:13px; margin:4px 0 3px; }
+    h2 { font-size:11px; padding:3px 6px; margin-top:8px; }
+    table { font-size:10px; }
+    th, td { padding:3px 5px; }
+    td.k { width:38%; }
     h2, th, td.k { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
     tr, h2 { page-break-inside:avoid; break-inside:avoid; }
+    .sheet { page-break-inside:avoid; break-inside:avoid; }
   }
 </style>
 </head>
@@ -278,12 +277,6 @@ function sheetHtml(s, i) {
       ['UGR capacity (kL)',           val(s.ugr)],
       ['ESR capacity (kL)',           val(s.esr)],
       ['Total LDS Length (mts)',      val(s.lds)]
-    ])}
-
-    ${block('Water Quality', [
-      ['Residual chlorine range at distant taps (mg/L)',           val(s.chlorine)],
-      ['Parameters tested and result (within limits / exceptions)', val(s.params)],
-      ['Unsafe result recorded, if any, and action taken',         val(s.unsafe)]
     ])}
 
     ${block('Records Available for Inspection', [
